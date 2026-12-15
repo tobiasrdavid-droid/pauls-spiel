@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Auto Rennen - Kurven Strecke - 10 Level</title>
+<style>
+  body { margin:0; background:#222; color:white; font-family:sans-serif; text-align:center; overflow:hidden; }
+  #info { padding:8px; font-size:17px; font-weight:bold; }
+  #driverInfo { font-size:14px; background:#333; padding:6px; }
+  canvas { background:#4CAF50; display:block; margin:0 auto; max-width:100%; touch-action:none; border:3px solid white; }
+  .pedals { display:flex; justify-content:center; gap:12px; margin-top:12px; padding:0 10px; }
+  .pedal { flex:1; max-width:140px; height:100px; border-radius:12px; border:3px solid #111; font-size:18px; font-weight:bold; color:white; display:flex; flex-direction:column; align-items:center; justify-content:center; user-select:none; touch-action:none; }
+  .pedal:active { transform:scale(0.95); }
+  #pedal-left { background:#0066FF; }
+  #pedal-right { background:#FF8800; }
+  #pedal-back { background:#CC0000; }
+  #pedal-forward { background:#00AA00; }
+  .pedal small { font-size:11px; font-weight:normal; }
+  #win { display:none; font-size:22px; background:gold; color:black; padding:20px; position:fixed; top:22%; left:8%; right:8%; border-radius:20px; z-index:10; }
+  button.next { background:white; color:black; padding:12px 20px; border-radius:12px; font-size:20px; border:none; cursor:pointer; }
+  #finalWin { display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:black; z-index:100; overflow:hidden; }
+  #confettiCanvas { position:absolute; top:0; left:0; width:100%; height:100%; }
+  #finalContent { position:relative; z-index:2; color:white; padding-top:60px; }
+  #trophy { font-size:110px; animation:bounce 1s infinite; }
+  @keyframes bounce { 0%,100%{ transform:scale(1); } 50%{ transform:scale(1.15) rotate(-5deg); } }
+  #playAgainBtn { background:gold; color:black; font-size:26px; font-weight:bold; padding:16px 30px; border:none; border-radius:20px; cursor:pointer; margin-top:20px; }
+</style>
+</head>
+<body>
+<div id="info">🎮 2-D &nbsp; | &nbsp; Level: <span id="level">1</span> / 10 &nbsp; | &nbsp; Runde: <span id="lap">1</span> / 3 &nbsp; | &nbsp; Zeit: <span id="time">0.0</span>s</div>
+<div id="driverInfo">⭐ DU: <span id="driverName">Max - Roter Helm</span> &nbsp; | &nbsp; Kurven-Strecke, überlappt sich nirgends!</div>
+<canvas id="game" width="600" height="400"></canvas>
+
+<div class="pedals">
+  <div class="pedal" id="pedal-back">🛑<br>ZURÜCK<small>Pedal hinten</small></div>
+  <div class="pedal" id="pedal-left">⬅️<br>LINKS<small>Pedal links</small></div>
+  <div class="pedal" id="pedal-right">➡️<br>RECHTS<small>Pedal rechts</small></div>
+  <div class="pedal" id="pedal-forward">🟢<br>VORNE<small>Gas-Pedal</small></div>
+</div>
+
+<div id="win"><span id="winText">Level geschafft!</span><br><span id="winTime"></span><br><span id="nextDriver"></span><br><br><button class="next" id="nextBtn">Weiter ➡️</button><br><br><button class="next" onclick="location.reload()">Von vorne</button></div>
+
+<div id="finalWin">
+  <canvas id="confettiCanvas"></canvas>
+  <div id="finalContent">
+    <div id="trophy">🏆</div>
+    <div style="font-size:32px; font-weight:bold; color:gold;">DU HAST GEWONNEN!</div>
+    <div style="font-size:20px; margin-top:10px;">Alle 10 Level geschafft! 🎉</div>
+    <div id="finalTime" style="font-size:18px; margin-top:8px;"></div>
+    <div style="font-size:18px; margin-top:8px;">Du bist jetzt CHAMPION 👑</div>
+    <button id="playAgainBtn">🔄 NOCHMAL SPIELEN</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let level = 1, lap = 1;
+let keys = {}, startTime = Date.now(), finishedLevel = false, crossed = false;
+
+// KURVEN-STRECKE: Mittellinie als geschwungener Kreis, überlappt sich NIE
+// Wir machen eine Form wie eine Wolke: Radius ändert sich sanft mit Sinus
+// Level 1: wenig Kurven, Level 10: viele enge Kurven
+function getCenterPoints(){
+  let pts = [];
+  let bumps = 2 + Math.floor((level-1)/2); // 2 bis 6 Kurven-Berge
+  let amp = 18 + level*3; // wie stark die Kurven sind
+  let baseR = 150;
+  // In höheren Leveln wird die Strecke enger, also kleinerer Radius unten/oben bleibt gleich
+  for(let i=0;i<200;i++){
+    let a = (i/200)*Math.PI*2;
+    // Sinus macht die Kurven - immer sanft, deswegen kein Überlappen
+    let r = baseR + Math.sin(a*bumps)*amp + Math.sin(a*2+1)*10;
+    // Ellipse, damit es ins Bild passt: x breiter, y schmaler
+    let x = 300 + Math.cos(a)*r*1.15;
+    let y = 200 + Math.sin(a)*r*0.75;
+    pts.push({x,y,a});
+  }
+  return pts;
+}
+let centerPts = getCenterPoints();
+// Straßenbreite: wird mit Level enger
+function getRoadHalf(){ return Math.max(38 - (level-1)*2, 22); }
+
+// Start: oben auf der Strecke
+let startPt = centerPts[150]; // oben
+let car = { x:startPt.x, y:startPt.y, angle: -Math.PI/2, speed:0 };
+let lastAngle = Math.atan2(car.y-200, car.x-300);
+let lastLapAngle = lastAngle;
+
+const playerColors = ['#FF0000','#FF8800','#FFDD00','#00CC66','#00CCFF','#FF00AA','#8800FF','#00FFCC','#FF3333','#FFFFFF'];
+function getPlayerColor(){ return playerColors[(level-1)%10]; }
+const drivers = [
+  { name:'Max - Roter Helm', helmet:'#FF0000', skin:'#FFCC99', extra:'none' },
+  { name:'Lena - Blauer Helm + Sonnenbrille', helmet:'#0066FF', skin:'#FFCC99', extra:'sunglasses' },
+  { name:'Tim - Gelber Helm + Cap', helmet:'#FFDD00', skin:'#C68642', extra:'cap' },
+  { name:'Mia - Grüner Helm + Zopf', helmet:'#00AA00', skin:'#FFCC99', extra:'ponytail' },
+  { name:'Leo - Lila Helm + Brille', helmet:'#AA00FF', skin:'#8D5524', extra:'glasses' },
+  { name:'Emma - Türkiser Helm + Haarband', helmet:'#00CCCC', skin:'#FFCC99', extra:'headband' },
+  { name:'Noah - Oranger Helm + Schnurrbart', helmet:'#FF8800', skin:'#FFCC99', extra:'mustache' },
+  { name:'Sofia - Pinker Helm + Ohrringe', helmet:'#FF00AA', skin:'#C68642', extra:'earrings' },
+  { name:'Ben - Weißer Helm + Vollbart', helmet:'#FFFFFF', skin:'#FFCC99', extra:'beard' },
+  { name:'CHAMPION - Goldener Helm + Krone!', helmet:'#FFD700', skin:'#FFCC99', extra:'crown' },
+];
+function getDriver(){ return drivers[(level-1)%10]; }
+function updateDriverInfo(){ document.getElementById('driverName').textContent = getDriver().name; }
+updateDriverInfo();
+
+// BLÜMCHEN im Gras
+const flowers = [];
+const flowerColors = ['#FFD700','#FF69B4','#FFFFFF','#C39BFF','#FF4500'];
+for(let i=0;i<35;i++){
+  flowers.push({ x: 10+Math.random()*580, y: 10+Math.random()*380, color: flowerColors[i%flowerColors.length], size: 3+Math.random()*2 });
+}
+
+const enemyBaseColors = ['#0066FF','#008800','#880088','#666666','#0000AA','#007777'];
+let enemies = [];
+function createEnemies(){
+  enemies = [];
+  let usable = enemyBaseColors.filter(c => c !== getPlayerColor());
+  let count = Math.min(2 + Math.floor(level/3), 4);
+  for(let i=0;i<count;i++){
+    let idx = (i*50)%200;
+    enemies.push({ idx: idx, speed: 0.8+level*0.08, color: usable[i%usable.length] });
+  }
+}
+createEnemies();
+
+// Abstand zu Mittellinie = bist du auf der grauen Strecke?
+function distToTrack(x,y){
+  let best = 9999;
+  for(let i=0;i<centerPts.length;i++){
+    let dx = centerPts[i].x - x, dy = centerPts[i].y - y;
+    let d = Math.sqrt(dx*dx+dy*dy);
+    if(d<best) best=d;
+  }
+  return best;
+}
+function isOnTrack(x,y){ return distToTrack(x,y) <= getRoadHalf(); }
+
+let confetti = []; let confettiRunning = false;
+function startConfetti(){
+  const c = document.getElementById('confettiCanvas');
+  c.width = window.innerWidth; c.height = window.innerHeight;
+  const cctx = c.getContext('2d');
+  confetti = [];
+  let colors = ['#FF0000','#FFDD00','#00CC66','#00CCFF','#FF00AA','#8800FF','#FF8800','#FFFFFF','#FFD700'];
+  for(let i=0;i<250;i++) confetti.push({ x: Math.random()*c.width, y: Math.random()*-c.height, w: 8+Math.random()*8, h: 8+Math.random()*8, color: colors[Math.floor(Math.random()*colors.length)], speed: 2+Math.random()*4, spin: Math.random()*10, angle: Math.random()*360 });
+  confettiRunning = true;
+  function drawConfetti(){
+    if(!confettiRunning) return;
+    cctx.clearRect(0,0,c.width,c.height);
+    confetti.forEach(p=>{
+      p.y += p.speed; p.angle += p.spin;
+      if(p.y > c.height){ p.y = -20; p.x = Math.random()*c.width; }
+      cctx.save(); cctx.translate(p.x, p.y); cctx.rotate(p.angle*Math.PI/180);
+      cctx.fillStyle = p.color; cctx.fillRect(-p.w/2, -p.h/2, p.w, p.h);
+      cctx.restore();
+    });
+    requestAnimationFrame(drawConfetti);
+  }
+  drawConfetti();
+}
+function showFinalWin(){
+  let t = ((Date.now()-startTime)/1000).toFixed(1);
+  document.getElementById('finalTime').textContent = 'Letztes Level in ' + t + ' Sekunden!';
+  document.getElementById('finalWin').style.display = 'block';
+  document.body.style.background = 'black';
+  startConfetti();
+}
+
+function update(){
+  if(finishedLevel) return;
+  let maxSpeed = 3.2 + level*0.2;
+  if(keys['up']||keys['ArrowUp']||keys['w']) car.speed = Math.min(car.speed+0.15, maxSpeed);
+  else if(keys['down']||keys['ArrowDown']||keys['s']) car.speed = Math.max(car.speed-0.15, -2);
+  else car.speed *= 0.97;
+  let steer = 0.05 + level*0.003;
+  if(keys['left']||keys['ArrowLeft']||keys['a']) car.angle -= steer*(car.speed!==0?Math.sign(car.speed):1);
+  if(keys['right']||keys['ArrowRight']||keys['d']) car.angle += steer*(car.speed!==0?Math.sign(car.speed):1);
+  let nx = car.x + Math.cos(car.angle)*car.speed;
+  let ny = car.y + Math.sin(car.angle)*car.speed;
+  // BANDE - nicht von grauer Strecke runter
+  if(isOnTrack(nx,ny)){ car.x=nx; car.y=ny; } else { car.speed*=-0.35; }
+  // GEGNER fahren auf Mittellinie entlang
+  enemies.forEach(e=>{
+    e.idx = (e.idx + e.speed) % 200;
+    let p = centerPts[Math.floor(e.idx)];
+    e.x = p.x; e.y = p.y;
+    let next = centerPts[Math.floor((e.idx+5)%200)];
+    e.angle = Math.atan2(next.y-p.y, next.x-p.x);
+    let ddx=car.x-e.x, ddy=car.y-e.y;
+    if(Math.sqrt(ddx*ddx+ddy*ddy)<28){ car.x+=ddx*0.3; car.y+=ddy*0.3; car.speed*=0.5; }
+  });
+  // RUNDEN ZÄHLEN: einmal um die Mitte rum = 1 Runde
+  // Wir messen Winkel um Mitte (300,200). Wenn Winkel von -90° wieder auf -90° kommt, 1 Runde
+  let ang = Math.atan2(car.y-200, car.x-300);
+  let diff = ang - lastAngle;
+  if(diff > Math.PI) diff -= Math.PI*2;
+  if(diff < -Math.PI) diff += Math.PI*2;
+  // Wir fahren gegen Uhrzeigersinn? Egal, wir zählen Gesamt-Drehung
+  // Einfacher: Ziellinie oben: wenn man oben durchfährt
+  let finishPt = centerPts[150];
+  // Abstand zur Ziellinie und Richtung
+  let distFinish = Math.sqrt((car.x-finishPt.x)**2 + (car.y-finishPt.y)**2);
+  if(distFinish < getRoadHalf() && Math.abs(ang - (-Math.PI/2)) < 0.25){
+    if(!crossed){
+      crossed = true;
+      if(lap < 3){ lap++; document.getElementById('lap').textContent=lap; }
+      else {
+        finishedLevel = true;
+        if(level>=10){ showFinalWin(); }
+        else {
+          let t=((Date.now()-startTime)/1000).toFixed(1);
+          document.getElementById('winTime').textContent='Zeit: '+t+' Sekunden';
+          document.getElementById('winText').textContent='✅ Level '+level+' geschafft!';
+          document.getElementById('nextBtn').textContent='Weiter zu Level '+(level+1)+' ➡️';
+          document.getElementById('nextDriver').textContent='Nächster Fahrer: '+drivers[level].name;
+          document.getElementById('win').style.display='block';
+        }
+      }
+    }
+  } else if(distFinish > getRoadHalf()+20){
+    crossed = false;
+  }
+  lastAngle = ang;
+  document.getElementById('time').textContent=((Date.now()-startTime)/1000).toFixed(1);
+}
+function drawFlower(x, y, color, size){
+  ctx.fillStyle = '#2E7D32'; ctx.fillRect(x-0.5, y, 1, 4);
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(x-size, y-size, size*0.7, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+size, y-size, size*0.7, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x-size, y+size, size*0.7, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+size, y+size, size*0.7, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#FFD700'; ctx.beginPath(); ctx.arc(x, y, size*0.7, 0, Math.PI*2); ctx.fill();
+}
+function drawDriver2D(x, y, isPlayer){
+  ctx.save(); ctx.translate(x,y);
+  if(!isPlayer){ ctx.fillStyle='#888'; ctx.beginPath(); ctx.arc(0,0,6,0,Math.PI*2); ctx.fill(); ctx.restore(); return; }
+  let d = getDriver();
+  ctx.fillStyle=d.skin; ctx.beginPath(); ctx.arc(0,0,6,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=d.helmet; ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='white'; ctx.beginPath(); ctx.arc(-1,-1,1,0,Math.PI*2); ctx.fill();
+  if(d.extra==='sunglasses'){ ctx.fillStyle='black'; ctx.fillRect(-4,0,8,2); }
+  if(d.extra==='cap'){ ctx.fillStyle='black'; ctx.fillRect(-5,-4,10,2); }
+  if(d.extra==='crown'){ ctx.fillStyle='gold'; ctx.fillRect(-4,-4,8,3); }
+  if(d.extra==='mustache'){ ctx.fillStyle='black'; ctx.fillRect(-3,2,6,1); }
+  ctx.restore();
+}
+function drawCar2D(x, y, angle, color, isPlayer){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(angle);
+  ctx.fillStyle=color; ctx.fillRect(-16,-9,32,18);
+  ctx.fillStyle='white'; ctx.fillRect(-4,-7,12,14);
+  if(isPlayer){
+    ctx.fillStyle='yellow'; ctx.beginPath(); ctx.arc(-9,0,3.5,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='black'; ctx.font='bold 7px sans-serif'; ctx.textAlign='center'; ctx.fillText('★',-9,2.5);
+    ctx.strokeStyle='yellow'; ctx.lineWidth=2; ctx.strokeRect(-18,-11,36,22);
+    if(level>=5){ ctx.fillStyle='black'; ctx.fillRect(-18,-10,4,20); }
+  }
+  ctx.fillStyle='#AEE2FF'; ctx.fillRect(7,-6,5,12); ctx.fillRect(-10,-6,4,12);
+  ctx.fillStyle='black';
+  ctx.fillRect(-12,-11,6,4); ctx.fillRect(-12,7,6,4); ctx.fillRect(6,-11,6,4); ctx.fillRect(6,7,6,4);
+  ctx.restore();
+  drawDriver2D(x, y, isPlayer);
+}
+function draw(){
+  ctx.clearRect(0,0,600,400);
+  // GRAS
+  ctx.fillStyle='#4CAF50'; ctx.fillRect(0,0,600,400);
+  // BLÜMCHEN nur im Gras, nicht auf grauer Strecke
+  flowers.forEach(f=>{
+    if(distToTrack(f.x,f.y) > getRoadHalf()+8){
+      drawFlower(f.x, f.y, f.color, f.size);
+    }
+  });
+  // KURVEN-STRECKE zeichnen: erst breite rote Bande, dann grauer Boden
+  ctx.lineJoin='round'; ctx.lineCap='round';
+  // Bande außen: dicke rote Linie unter grauer Strecke
+  ctx.strokeStyle='#CC0000'; ctx.lineWidth=getRoadHalf()*2+14;
+  ctx.beginPath();
+  centerPts.forEach((p,i)=>{ if(i==0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
+  ctx.closePath(); ctx.stroke();
+  // Grauer Boden
+  ctx.strokeStyle='#808080'; ctx.lineWidth=getRoadHalf()*2;
+  ctx.beginPath();
+  centerPts.forEach((p,i)=>{ if(i==0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
+  ctx.closePath(); ctx.stroke();
+  // Weiße Mittellinie gestrichelt
+  ctx.strokeStyle='white'; ctx.lineWidth=2; ctx.setLineDash([10,10]);
+  ctx.beginPath();
+  centerPts.forEach((p,i)=>{ if(i==0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
+  ctx.closePath(); ctx.stroke();
+  ctx.setLineDash([]);
+  // Ziellinie oben - quer über die Strecke
+  let fp = centerPts[150];
+  let fp2 = centerPts[151];
+  let ang = Math.atan2(fp2.y-fp.y, fp2.x-fp.x);
+  let perp = ang + Math.PI/2;
+  let hw = getRoadHalf();
+  ctx.save(); ctx.translate(fp.x, fp.y); ctx.rotate(perp);
+  ctx.fillStyle='white'; ctx.fillRect(-hw, -5, hw*2, 10);
+  ctx.fillStyle='black';
+  for(let i=0;i<Math.floor(hw*2/8);i++){ if(i%2==0) ctx.fillRect(-hw+i*8, -5, 8, 5); else ctx.fillRect(-hw+i*8, 0, 8, 5); }
+  ctx.restore();
+  enemies.forEach(e=> drawCar2D(e.x, e.y, e.angle, e.color, false));
+  drawCar2D(car.x, car.y, car.angle, getPlayerColor(), true);
+  ctx.fillStyle='white'; ctx.font='bold 15px sans-serif'; ctx.textAlign='center';
+  ctx.fillText('Kurven-Strecke - Level '+level+' - '+getDriver().name, 300, 200);
+}
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+document.getElementById('nextBtn').addEventListener('click', ()=>{
+  level++; lap=1;
+  centerPts = getCenterPoints();
+  let sp = centerPts[150];
+  car={ x:sp.x, y:sp.y, angle:-Math.PI/2, speed:0 };
+  createEnemies(); updateDriverInfo();
+  startTime=Date.now(); finishedLevel=false; crossed=false;
+  lastAngle = Math.atan2(car.y-200, car.x-300);
+  document.getElementById('level').textContent=level;
+  document.getElementById('lap').textContent=lap;
+  document.getElementById('win').style.display='none';
+  document.getElementById('nextBtn').style.display='inline-block';
+});
+document.getElementById('playAgainBtn').addEventListener('click', ()=>{ confettiRunning = false; location.reload(); });
+window.addEventListener('keydown', e=> keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e=> keys[e.key.toLowerCase()] = false);
+function bindPedal(id, key){
+  const el=document.getElementById(id);
+  const start = e=>{ e.preventDefault(); keys[key]=true; };
+  const end = e=>{ e.preventDefault(); keys[key]=false; };
+  el.addEventListener('touchstart', start);
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
+  el.addEventListener('mousedown', start);
+  el.addEventListener('mouseup', end);
+  el.addEventListener('mouseleave', end);
+}
+bindPedal('pedal-forward','up');
+bindPedal('pedal-back','down');
+bindPedal('pedal-left','left');
+bindPedal('pedal-right','right');
+</script>
+</body>
+</html>
